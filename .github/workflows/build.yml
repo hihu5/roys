@@ -8,30 +8,62 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - name: Ekstrak proyek
-        run: unzip -q roys-src.zip -d proyek
+
+      - name: Siapkan proyek
+        run: |
+          mkdir -p proyek
+          if [ -f settings.gradle.kts ]; then
+            echo "Proyek sudah diekstrak di root"
+            rsync -a --exclude=.git --exclude=.github --exclude=proyek ./ proyek/
+          else
+            ZIP=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | head -n 1)
+            echo "Zip ditemukan: $ZIP"
+            if [ -z "$ZIP" ]; then echo "ERROR: tidak ada file zip di repository"; ls -la; exit 1; fi
+            unzip -q -o "$ZIP" -d proyek
+          fi
+          ROOT=$(find proyek -maxdepth 3 -name settings.gradle.kts -printf '%h\n' | head -n 1)
+          if [ -z "$ROOT" ]; then echo "ERROR: settings.gradle.kts tidak ditemukan"; find proyek | head -50; exit 1; fi
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "Root proyek: $ROOT"
+          ls -R "$ROOT" | head -60
+
+      - name: Siapkan Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+
       - name: Build APK
-        working-directory: proyek
-        run: gradle assembleDebug --no-daemon
-      - name: Ganti nama APK
-        run: cp proyek/app/build/outputs/apk/debug/app-debug.apk Roys.apk
+        run: |
+          cd "$ROOT"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Ambil APK
+        run: |
+          APK=$(find "$ROOT" -name '*.apk' -path '*debug*' | head -n 1)
+          echo "APK: $APK"
+          cp "$APK" Roys.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Roys-APK
           path: Roys.apk
+
       - name: Buat rilis
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-${{ github.run_number }}
-          name: Roys v1.0
+          tag_name: v1.1-${{ github.run_number }}
+          name: Roys v1.1
           files: Roys.apk
